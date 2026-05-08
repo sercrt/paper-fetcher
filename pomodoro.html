@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>番茄钟</title>
+<style>
+  :root {
+    --work: #e74c3c;
+    --break: #2ecc71;
+    --bg: #1a1a2e;
+    --card: #16213e;
+    --text: #eee;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex; justify-content: center; align-items: center;
+    min-height: 100vh; user-select: none;
+  }
+  .container { text-align: center; }
+  .timer-wrap { position: relative; width: 300px; height: 300px; margin: 0 auto 30px; }
+  svg { transform: rotate(-90deg); width: 100%; height: 100%; }
+  .bg-circle { fill: none; stroke: #2a2a4a; stroke-width: 8; }
+  .progress { fill: none; stroke: var(--work); stroke-width: 8; stroke-linecap: round;
+    stroke-dasharray: 880; stroke-dashoffset: 0; transition: stroke 0.3s; }
+  .center {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+  }
+  .time { font-size: 64px; font-weight: 700; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
+  .mode { font-size: 16px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase;
+    padding: 4px 16px; border-radius: 20px; background: rgba(255,255,255,.1); }
+  .session-count { font-size: 13px; opacity: .6; margin-top: 2px; }
+  .mode.work { color: var(--work); }
+  .mode.break { color: var(--break); }
+  .progress.work { stroke: var(--work); }
+  .progress.break { stroke: var(--break); }
+  .buttons { display: flex; gap: 16px; justify-content: center; }
+  button {
+    padding: 12px 28px; font-size: 16px; font-weight: 600; border-radius: 30px;
+    cursor: pointer; border: none; transition: all .2s; letter-spacing: 1px;
+  }
+  button:active { transform: scale(.95); }
+  .btn-start { background: var(--work); color: #fff; min-width: 120px; }
+  .btn-start:hover { filter: brightness(1.15); }
+  .btn-start.running { background: #f39c12; }
+  .btn-reset { background: transparent; color: #888; border: 2px solid #555; }
+  .btn-reset:hover { color: #fff; border-color: #888; }
+  .controls { display: flex; gap: 12px; margin-top: 24px; justify-content: center; }
+  .preset { padding: 8px 16px; font-size: 13px; background: rgba(255,255,255,.05);
+    border: 1px solid rgba(255,255,255,.1); color: #aaa; border-radius: 20px; cursor: pointer; }
+  .preset:hover, .preset.active { background: rgba(255,255,255,.15); color: #fff; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="timer-wrap">
+    <svg viewBox="0 0 300 300">
+      <circle class="bg-circle" cx="150" cy="150" r="140"/>
+      <circle class="progress work" id="progress" cx="150" cy="150" r="140"/>
+    </svg>
+    <div class="center">
+      <div class="time" id="time">25:00</div>
+      <div class="mode work" id="mode">工作中</div>
+      <div class="session-count" id="sessions">已完成 0 个番茄</div>
+    </div>
+  </div>
+  <div class="buttons">
+    <button class="btn-start" id="btnStart" onclick="toggle()">开始</button>
+    <button class="btn-reset" onclick="reset()">重置</button>
+  </div>
+  <div class="controls">
+    <span class="preset active" data-work="25" data-break="5" onclick="setPreset(this)">25 + 5</span>
+    <span class="preset" data-work="45" data-break="10" onclick="setPreset(this)">45 + 10</span>
+    <span class="preset" data-work="15" data-break="3" onclick="setPreset(this)">15 + 3</span>
+  </div>
+</div>
+
+<script>
+const CIRCUMFERENCE = 2 * Math.PI * 140; // ~879.65
+const $time = document.getElementById('time');
+const $mode = document.getElementById('mode');
+const $progress = document.getElementById('progress');
+const $btn = document.getElementById('btnStart');
+const $sessions = document.getElementById('sessions');
+const $presets = document.querySelectorAll('.preset');
+
+let workMinutes = 25, breakMinutes = 5;
+let totalSeconds = workMinutes * 60;
+let remaining = totalSeconds;
+let isWork = true;
+let running = false;
+let rafId = null;
+let lastTick = 0;
+let sessions = 0;
+
+$progress.style.strokeDasharray = CIRCUMFERENCE;
+$progress.style.strokeDashoffset = '0';
+
+function fmt(t) {
+  const m = Math.floor(t / 60), s = t % 60;
+  return String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+}
+
+function updateRing() {
+  const offset = CIRCUMFERENCE * (1 - remaining / totalSeconds);
+  $progress.style.strokeDashoffset = String(offset);
+}
+
+function setMode(work) {
+  isWork = work;
+  totalSeconds = (work ? workMinutes : breakMinutes) * 60;
+  remaining = totalSeconds;
+  $time.textContent = fmt(remaining);
+  updateRing();
+  const cls = work ? 'work' : 'break';
+  $mode.textContent = work ? '工作中' : '休息中';
+  $mode.className = 'mode ' + cls;
+  $progress.className = 'progress ' + cls;
+  $btn.classList.toggle('running', running);
+  document.title = `${fmt(remaining)} — ${work ? '工作' : '休息'}`;
+}
+
+function tick(ts) {
+  if (!running) return;
+  if (!lastTick) lastTick = ts;
+  if (ts - lastTick >= 1000) {
+    lastTick += 1000;
+    remaining--;
+    if (remaining < 0) {
+      remaining = 0;
+      finish();
+      return;
+    }
+    $time.textContent = fmt(remaining);
+    updateRing();
+    document.title = `${fmt(remaining)} — ${isWork ? '工作' : '休息'}`;
+  }
+  rafId = requestAnimationFrame(tick);
+}
+
+function finish() {
+  running = false;
+  $btn.textContent = '开始';
+  $btn.classList.remove('running');
+  cancelAnimationFrame(rafId);
+  playBeep();
+  if (isWork) {
+    sessions++;
+    $sessions.textContent = `已完成 ${sessions} 个番茄`;
+  }
+  notify(isWork ? '工作完成！休息一下吧。' : '休息结束！开始新的番茄。');
+  setMode(!isWork);
+}
+
+function playBeep() {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  [0, 200, 400].forEach((delay, i) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.type = 'sine';
+    osc.frequency.value = i === 2 ? 880 : 660;
+    gain.gain.setValueAtTime(0.3, ctx.currentTime + delay / 1000);
+    gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + delay / 1000 + 0.2);
+    osc.start(ctx.currentTime + delay / 1000);
+    osc.stop(ctx.currentTime + delay / 1000 + 0.2);
+  });
+}
+
+function notify(msg) {
+  if (Notification.permission === 'granted') {
+    new Notification('番茄钟', { body: msg, icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">🍅</text></svg>' });
+  }
+}
+
+function toggle() {
+  if (!running) {
+    if (Notification.permission === 'default') Notification.requestPermission();
+    running = true;
+    lastTick = 0;
+    $btn.textContent = '暂停';
+    $btn.classList.add('running');
+    rafId = requestAnimationFrame(tick);
+  } else {
+    running = false;
+    cancelAnimationFrame(rafId);
+    $btn.textContent = '开始';
+    $btn.classList.remove('running');
+  }
+}
+
+function reset() {
+  running = false;
+  cancelAnimationFrame(rafId);
+  $btn.textContent = '开始';
+  $btn.classList.remove('running');
+  totalSeconds = (isWork ? workMinutes : breakMinutes) * 60;
+  remaining = totalSeconds;
+  $time.textContent = fmt(remaining);
+  updateRing();
+  document.title = `${fmt(remaining)} — ${isWork ? '工作' : '休息'}`;
+}
+
+function setPreset(el) {
+  $presets.forEach(p => p.classList.remove('active'));
+  el.classList.add('active');
+  workMinutes = parseInt(el.dataset.work);
+  breakMinutes = parseInt(el.dataset.break);
+  running = false; cancelAnimationFrame(rafId);
+  $btn.textContent = '开始'; $btn.classList.remove('running');
+  if (!isWork) setMode(true);
+  else { totalSeconds = workMinutes * 60; remaining = totalSeconds; $time.textContent = fmt(remaining); updateRing(); }
+  document.title = `${fmt(remaining)} — 工作`;
+}
+</script>
+</body>
+</html>

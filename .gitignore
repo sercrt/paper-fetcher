@@ -1,0 +1,6 @@
+.idea/
+__pycache__/
+*.pyc
+.paper_fetcher_progress.json
+.paper_history.json
+.DS_Store
